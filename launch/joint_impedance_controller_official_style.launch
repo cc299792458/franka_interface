@@ -1,0 +1,29 @@
+<?xml version="1.0" ?>
+<!--
+  franka_interface equivalent of the official joint impedance example launch:
+  start franka_control, load this package's controller parameters, then spawn
+  joint_impedance_controller. Unlike the official example, this does not start
+  RViz and the controller holds the current joint pose instead of drawing a
+  Cartesian circle.
+-->
+<launch>
+  <arg name="robot" default="panda" doc="choose your robot. Possible values: [panda, fr3]"/>
+  <arg name="arm_id" default="$(arg robot)" />
+  <arg name="robot_ip" />
+  <arg name="load_gripper" default="false" />
+  <arg name="config" default="$(find franka_interface)/config/joint_impedance_official_hold.yaml" />
+
+  <include file="$(find franka_control)/launch/franka_control.launch" pass_all_args="true">
+    <arg name="load_gripper" value="$(arg load_gripper)" />
+  </include>
+
+  <rosparam command="load" file="$(arg config)" subst_value="true" />
+
+  <node
+    name="controller_spawner"
+    pkg="controller_manager"
+    type="spawner"
+    respawn="false"
+    output="screen"
+    args="joint_impedance_controller" />
+</launch>

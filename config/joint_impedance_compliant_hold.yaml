@@ -1,0 +1,22 @@
+joint_impedance_controller:
+  type: franka_interface/JointImpedanceController
+  arm_id: $(arg arm_id)
+  joint_names:
+    - $(arg arm_id)_joint1
+    - $(arg arm_id)_joint2
+    - $(arg arm_id)_joint3
+    - $(arg arm_id)_joint4
+    - $(arg arm_id)_joint5
+    - $(arg arm_id)_joint6
+    - $(arg arm_id)_joint7
+
+  # Low initial gains for compliant hold testing. Tune upward only after the
+  # official-hold configuration is stable and stop/unload behavior is verified.
+  k_gains: [40.0, 40.0, 35.0, 30.0, 12.0, 8.0, 5.0]
+  d_gains: [8.0, 8.0, 7.0, 6.0, 3.0, 2.0, 1.0]
+
+  coriolis_factor: 1.0
+
+  max_delta_tau: 1.0
+  velocity_filter_alpha: 0.99
+  publish_rate: 10.0

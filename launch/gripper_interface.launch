@@ -1,0 +1,11 @@
+<launch>
+  <arg name="config" default="$(find franka_interface)/config/gripper_interface.yaml" />
+
+  <rosparam command="load" file="$(arg config)" />
+
+  <node
+    name="gripper_interface"
+    pkg="franka_interface"
+    type="gripper_interface.py"
+    output="screen" />
+</launch>

@@ -1,0 +1,23 @@
+joint_impedance_controller:
+  type: franka_interface/JointImpedanceController
+  arm_id: $(arg arm_id)
+  joint_names:
+    - $(arg arm_id)_joint1
+    - $(arg arm_id)_joint2
+    - $(arg arm_id)_joint3
+    - $(arg arm_id)_joint4
+    - $(arg arm_id)_joint5
+    - $(arg arm_id)_joint6
+    - $(arg arm_id)_joint7
+
+  # Damping-only mode: no joint-position spring, only joint damping plus
+  # Coriolis compensation. This is useful for cautious hand-guided tests, but it
+  # is not a Franka freedrive mode.
+  k_gains: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+  d_gains: [8.0, 8.0, 6.0, 4.0, 2.0, 1.5, 1.0]
+
+  coriolis_factor: 1.0
+
+  max_delta_tau: 1.0
+  velocity_filter_alpha: 0.99
+  publish_rate: 10.0

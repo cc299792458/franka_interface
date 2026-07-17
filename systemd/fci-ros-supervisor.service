@@ -1,0 +1,19 @@
+[Unit]
+Description=FCI-aware lifecycle supervisor for the containerized Franka ROS stack
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/home/sqz/projects/franka_interface
+EnvironmentFile=-/etc/default/fci-ros-supervisor
+ExecStart=/usr/bin/python3 /home/sqz/projects/franka_interface/host/fci_ros_supervisor.py
+Restart=always
+RestartSec=2
+KillMode=mixed
+TimeoutStopSec=15
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target

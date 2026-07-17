@@ -1,0 +1,21 @@
+joint_linear_interpolator:
+  arm_id: panda
+  joint_names:
+    - panda_joint1
+    - panda_joint2
+    - panda_joint3
+    - panda_joint4
+    - panda_joint5
+    - panda_joint6
+    - panda_joint7
+
+  state_topic: /joint_states
+  franka_state_topic: /franka_state_controller/franka_states
+  command_topic: /joint_impedance_controller/command
+  target_topic: /joint_linear_interpolator/target
+
+  rate: 500.0
+  default_duration: 2.0
+  min_duration: 1.0
+  max_duration: 30.0
+  hold_on_non_move: true

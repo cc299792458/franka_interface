@@ -1,0 +1,10 @@
+<library path="lib/libfranka_interface">
+  <class
+    name="franka_interface/JointImpedanceController"
+    type="franka_interface::JointImpedanceController"
+    base_class_type="controller_interface::ControllerBase">
+    <description>
+      Joint-level impedance controller for Franka robots with model feedforward terms.
+    </description>
+  </class>
+</library>

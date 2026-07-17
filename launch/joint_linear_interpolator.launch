@@ -1,0 +1,14 @@
+<launch>
+  <arg name="config" default="$(find franka_interface)/config/joint_linear_interpolator.yaml" />
+  <arg name="rate" default="500.0" />
+
+  <rosparam command="load" file="$(arg config)" />
+
+  <node
+    name="joint_linear_interpolator"
+    pkg="franka_interface"
+    type="joint_linear_interpolator.py"
+    output="screen">
+    <param name="rate" value="$(arg rate)" />
+  </node>
+</launch>

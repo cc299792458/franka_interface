@@ -1,0 +1,31 @@
+<launch>
+  <arg name="arm_id" default="panda" />
+  <arg name="config" default="$(find franka_interface)/config/joint_impedance_compliant_hold.yaml" />
+  <arg name="follow_rate" default="100.0" />
+  <arg name="follow_alpha" default="1.0" />
+
+  <include file="$(find franka_interface)/launch/load_joint_impedance_controller.launch">
+    <arg name="arm_id" value="$(arg arm_id)" />
+    <arg name="config" value="$(arg config)" />
+  </include>
+
+  <node
+    name="follow_joint_target"
+    pkg="franka_interface"
+    type="follow_joint_target.py"
+    output="screen">
+    <param name="rate" value="$(arg follow_rate)" />
+    <param name="alpha" value="$(arg follow_alpha)" />
+    <param name="command_topic" value="/joint_impedance_controller/command" />
+    <param name="state_topic" value="/franka_state_controller/joint_states" />
+    <rosparam param="joint_names" subst_value="true">
+      - $(arg arm_id)_joint1
+      - $(arg arm_id)_joint2
+      - $(arg arm_id)_joint3
+      - $(arg arm_id)_joint4
+      - $(arg arm_id)_joint5
+      - $(arg arm_id)_joint6
+      - $(arg arm_id)_joint7
+    </rosparam>
+  </node>
+</launch>

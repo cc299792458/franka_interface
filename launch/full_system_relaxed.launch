@@ -1,0 +1,28 @@
+<launch>
+  <arg name="robot_ip" />
+  <arg name="robot" default="panda" />
+  <arg name="arm_id" default="$(arg robot)" />
+  <arg name="impedance_config" default="$(find franka_interface)/config/joint_impedance_compliant_hold.yaml" />
+  <arg name="control_config" default="$(find franka_interface)/config/franka_control_relaxed_collision.yaml" />
+  <arg name="gripper_config" default="$(find franka_interface)/config/gripper_interface.yaml" />
+  <arg name="interpolator_config" default="$(find franka_interface)/config/joint_linear_interpolator.yaml" />
+  <arg name="interpolator_rate" default="500.0" />
+
+  <include file="$(find franka_interface)/launch/joint_impedance_controller_relaxed_collision.launch">
+    <arg name="robot_ip" value="$(arg robot_ip)" />
+    <arg name="robot" value="$(arg robot)" />
+    <arg name="arm_id" value="$(arg arm_id)" />
+    <arg name="load_gripper" value="true" />
+    <arg name="config" value="$(arg impedance_config)" />
+    <arg name="control_config" value="$(arg control_config)" />
+  </include>
+
+  <include file="$(find franka_interface)/launch/gripper_interface.launch">
+    <arg name="config" value="$(arg gripper_config)" />
+  </include>
+
+  <include file="$(find franka_interface)/launch/joint_linear_interpolator.launch">
+    <arg name="config" value="$(arg interpolator_config)" />
+    <arg name="rate" value="$(arg interpolator_rate)" />
+  </include>
+</launch>

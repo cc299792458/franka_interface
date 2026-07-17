@@ -1,0 +1,18 @@
+gripper_interface:
+  open_width: 0.08
+  open_speed: 0.05
+
+  close_width: 0.001
+  close_speed: 0.03
+  grasp_force: 30.0
+  min_force: 1.0
+  max_force: 70.0
+  epsilon_inner: 0.001
+  epsilon_outer: 0.079
+
+  move_speed: 0.05
+  min_width: 0.0
+  max_width: 0.08
+
+  move_action: /franka_gripper/move
+  grasp_action: /franka_gripper/grasp
