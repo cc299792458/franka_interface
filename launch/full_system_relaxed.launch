@@ -7,6 +7,12 @@
   <arg name="gripper_config" default="$(find franka_interface)/config/gripper_interface.yaml" />
   <arg name="interpolator_config" default="$(find franka_interface)/config/joint_linear_interpolator.yaml" />
   <arg name="interpolator_rate" default="500.0" />
+  <arg name="waypoint_config" default="$(find franka_interface)/config/joint_waypoint_player.yaml" />
+  <arg name="waypoint_source_rate" default="40.0" />
+  <arg name="waypoint_rate" default="200.0" />
+  <arg name="enable_waypoint_player" default="true" />
+  <arg name="mcp_gateway_config" default="$(find franka_interface)/config/franka_mcp_ros_gateway.yaml" />
+  <arg name="enable_mcp_gateway" default="true" />
 
   <include file="$(find franka_interface)/launch/joint_impedance_controller_relaxed_collision.launch">
     <arg name="robot_ip" value="$(arg robot_ip)" />
@@ -25,4 +31,22 @@
     <arg name="config" value="$(arg interpolator_config)" />
     <arg name="rate" value="$(arg interpolator_rate)" />
   </include>
+
+  <include
+    if="$(arg enable_waypoint_player)"
+    file="$(find franka_interface)/launch/joint_waypoint_player.launch">
+    <arg name="config" value="$(arg waypoint_config)" />
+    <arg name="source_rate" value="$(arg waypoint_source_rate)" />
+    <arg name="rate" value="$(arg waypoint_rate)" />
+  </include>
+
+  <node
+    if="$(arg enable_mcp_gateway)"
+    name="franka_mcp_ros_gateway"
+    pkg="franka_interface"
+    type="franka_mcp_ros_gateway.py"
+    output="screen">
+    <rosparam command="load" file="$(arg mcp_gateway_config)" />
+    <param name="waypoint_output_rate" value="$(arg waypoint_rate)" />
+  </node>
 </launch>

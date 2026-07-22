@@ -1,0 +1,16 @@
+<launch>
+  <arg name="config" default="$(find franka_interface)/config/joint_waypoint_player.yaml" />
+  <arg name="source_rate" default="40.0" />
+  <arg name="rate" default="200.0" />
+
+  <rosparam command="load" file="$(arg config)" />
+
+  <node
+    name="joint_waypoint_player"
+    pkg="franka_interface"
+    type="joint_waypoint_player.py"
+    output="screen">
+    <param name="source_rate" value="$(arg source_rate)" />
+    <param name="rate" value="$(arg rate)" />
+  </node>
+</launch>

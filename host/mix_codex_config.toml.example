@@ -1,0 +1,29 @@
+# Merge this table into ~/.codex/config.toml on Mix.
+# Export FRANKA_MCP_TOKEN in the environment before starting Codex.
+
+[mcp_servers.franka_robot]
+url = "https://172.16.0.1:8443/mcp"
+bearer_token_env_var = "FRANKA_MCP_TOKEN"
+enabled = true
+startup_timeout_sec = 10
+tool_timeout_sec = 120
+default_tools_approval_mode = "prompt"
+enabled_tools = [
+  "get_status",
+  "get_robot_state",
+  "get_full_robot_state",
+  "move_to_joint_target",
+  "track_joint_trajectory",
+  "open_gripper",
+  "close_gripper",
+  # "move_gripper",
+]
+
+[mcp_servers.franka_robot.tools.get_status]
+approval_mode = "auto"
+
+[mcp_servers.franka_robot.tools.get_robot_state]
+approval_mode = "auto"
+
+[mcp_servers.franka_robot.tools.get_full_robot_state]
+approval_mode = "auto"

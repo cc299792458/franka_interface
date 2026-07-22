@@ -13,6 +13,8 @@ joint_linear_interpolator:
   franka_state_topic: /franka_state_controller/franka_states
   command_topic: /joint_impedance_controller/command
   target_topic: /joint_linear_interpolator/target
+  delta_topic: /joint_linear_interpolator/delta
+  clear_topic: /joint_linear_interpolator/clear
 
   rate: 500.0
   default_duration: 2.0

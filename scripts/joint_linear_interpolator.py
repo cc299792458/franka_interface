@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
+import math
 import threading
 
 import rospy
 from franka_msgs.msg import FrankaState
 from sensor_msgs.msg import JointState
-from std_msgs.msg import Float64MultiArray
+from std_msgs.msg import Empty, Float64MultiArray
 
 
 class JointLinearInterpolator:
@@ -21,6 +22,12 @@ class JointLinearInterpolator:
             "~command_topic", "/joint_impedance_controller/command"
         )
         self.target_topic = rospy.get_param("~target_topic", "~target")
+        self.delta_topic = rospy.get_param(
+            "~delta_topic", "/joint_linear_interpolator/delta"
+        )
+        self.clear_topic = rospy.get_param(
+            "~clear_topic", "/joint_linear_interpolator/clear"
+        )
         self.rate_hz = float(rospy.get_param("~rate", 100.0))
         self.default_duration = float(rospy.get_param("~default_duration", 2.0))
         self.min_duration = float(rospy.get_param("~min_duration", 1.0))
@@ -32,6 +39,7 @@ class JointLinearInterpolator:
         self._lock = threading.Lock()
         self._latest_q = None
         self._latest_robot_q = None
+        self._commanded_q = None
         self._active_trajectory = None
         self._motion_allowed = False
         self._safety_hold_q = None
@@ -51,6 +59,12 @@ class JointLinearInterpolator:
         )
         self._target_sub = rospy.Subscriber(
             self.target_topic, Float64MultiArray, self._target_callback, queue_size=1
+        )
+        self._delta_sub = rospy.Subscriber(
+            self.delta_topic, Float64MultiArray, self._delta_callback, queue_size=1
+        )
+        self._clear_sub = rospy.Subscriber(
+            self.clear_topic, Empty, self._clear_callback, queue_size=1
         )
 
     def _validate_params(self):
@@ -78,6 +92,8 @@ class JointLinearInterpolator:
         with self._lock:
             if self._latest_robot_q is None:
                 self._latest_q = q
+            if self._commanded_q is None:
+                self._commanded_q = list(q)
 
     @staticmethod
     def _current_error_names(msg):
@@ -107,11 +123,14 @@ class JointLinearInterpolator:
             self._last_motion_state = motion_state
             self._latest_robot_q = list(msg.q)
             self._latest_q = list(msg.q)
+            if self._commanded_q is None:
+                self._commanded_q = list(msg.q)
             self._motion_allowed = motion_allowed
 
             if self.hold_on_non_move and not motion_allowed:
                 self._active_trajectory = None
                 self._safety_hold_q = list(msg.q)
+                self._commanded_q = list(msg.q)
             elif motion_allowed and previous_motion_state != "MOVE":
                 # Do not resume a trajectory that was active before the stop.
                 self._active_trajectory = None
@@ -153,7 +172,11 @@ class JointLinearInterpolator:
                     "joint_linear_interpolator: ignoring target while robot is not in MOVE mode",
                 )
                 return
-            q_start = list(self._latest_q)
+            q_start = self._current_commanded_position_locked(rospy.Time.now())
+            if q_start is None:
+                rospy.logerr("joint_linear_interpolator: no commanded position available")
+                return
+            self._commanded_q = list(q_start)
             self._active_trajectory = {
                 "q_start": q_start,
                 "q_goal": q_goal,
@@ -167,28 +190,89 @@ class JointLinearInterpolator:
             q_goal,
         )
 
+    def _delta_callback(self, msg):
+        if len(msg.data) != 7:
+            rospy.logerr(
+                "joint_linear_interpolator: delta must contain exactly 7 values"
+            )
+            return
+
+        delta = [float(value) for value in msg.data]
+        if not all(math.isfinite(value) for value in delta):
+            rospy.logerr("joint_linear_interpolator: delta contains a non-finite value")
+            return
+
+        duration = min(
+            max(self.default_duration, self.min_duration), self.max_duration
+        )
+        with self._lock:
+            if self._latest_q is None:
+                rospy.logerr("joint_linear_interpolator: no joint state received yet")
+                return
+            if self.hold_on_non_move and not self._motion_allowed:
+                rospy.logwarn_throttle(
+                    1.0,
+                    "joint_linear_interpolator: ignoring delta while robot is not in MOVE mode",
+                )
+                return
+
+            q_start = self._current_commanded_position_locked(rospy.Time.now())
+            if q_start is None:
+                rospy.logerr("joint_linear_interpolator: no commanded position available")
+                return
+            q_goal = [position + change for position, change in zip(q_start, delta)]
+            self._commanded_q = list(q_start)
+            self._active_trajectory = {
+                "q_start": q_start,
+                "q_goal": q_goal,
+                "duration": duration,
+                "start_time": rospy.Time.now(),
+            }
+
+        rospy.loginfo(
+            "joint_linear_interpolator: delta duration=%.3fs delta=%s q_goal=%s",
+            duration,
+            delta,
+            q_goal,
+        )
+
+    def _clear_callback(self, _msg):
+        with self._lock:
+            self._active_trajectory = None
+        rospy.loginfo("joint_linear_interpolator: trajectory cleared")
+
+    def _current_commanded_position_locked(self, now):
+        if self._active_trajectory is None:
+            if self._commanded_q is not None:
+                return list(self._commanded_q)
+            if self._latest_q is not None:
+                return list(self._latest_q)
+            return None
+
+        trajectory = self._active_trajectory
+        elapsed = (now - trajectory["start_time"]).to_sec()
+        duration = trajectory["duration"]
+        ratio = min(max(elapsed / duration, 0.0), 1.0)
+        q_start = trajectory["q_start"]
+        q_goal = trajectory["q_goal"]
+        q_cmd = [
+            start + ratio * (goal - start)
+            for start, goal in zip(q_start, q_goal)
+        ]
+        if ratio >= 1.0:
+            self._active_trajectory = None
+        return q_cmd
+
     def _sample_trajectory(self, now):
         with self._lock:
             if self.hold_on_non_move and self._safety_hold_q is not None:
                 return list(self._safety_hold_q)
 
-            trajectory = self._active_trajectory
-            if trajectory is None:
+            if self._active_trajectory is None:
                 return None
 
-            elapsed = (now - trajectory["start_time"]).to_sec()
-            duration = trajectory["duration"]
-            ratio = min(max(elapsed / duration, 0.0), 1.0)
-            q_start = trajectory["q_start"]
-            q_goal = trajectory["q_goal"]
-            q_cmd = [
-                start + ratio * (goal - start)
-                for start, goal in zip(q_start, q_goal)
-            ]
-
-            if ratio >= 1.0:
-                self._active_trajectory = None
-
+            q_cmd = self._current_commanded_position_locked(now)
+            self._commanded_q = list(q_cmd)
             return q_cmd
 
     def run(self):

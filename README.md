@@ -141,6 +141,40 @@ rostopic pub -1 /joint_linear_interpolator/target std_msgs/Float64MultiArray \
   "data: [0.0, -0.785398, 0.0, -2.35619, 0.0, 1.5708, 0.785398, 3.0]"
 ```
 
+For a trajectory that is already sampled at a fixed rate, use the waypoint
+player. It accepts a `trajectory_msgs/JointTrajectory`; each point's
+`positions` field is one seven-joint waypoint. `source_rate` describes the
+planning sample rate, while `rate` is the actual command publication rate.
+When they differ, the player linearly interpolates positions between adjacent
+waypoints. Velocities are not required:
+
+The default `full_system_relaxed.launch` and `start_full_system.sh` start this
+player automatically. Its default source rate is 40 Hz and its command output
+rate is 200 Hz. To start the full system with 40 Hz planning and 200 Hz command
+output:
+
+```bash
+roslaunch franka_interface full_system_relaxed.launch \
+  robot_ip:=172.16.0.2 \
+  waypoint_source_rate:=40.0 waypoint_rate:=200.0
+```
+
+For standalone testing, use `joint_waypoint_player.launch` and pass
+`source_rate:=40.0 rate:=200.0` there instead.
+
+Publish the trajectory on `/joint_waypoint_player/trajectory`. The player
+publishes `[q_d, dq_d]`, with `dq_d` set to seven zeros. Do not run an active
+waypoint player and an active target/delta command at the same time because
+both publish to the same impedance-controller command topic.
+
+For a small test trajectory, `send_joint_step_trajectory.py` reads the current
+controller target and generates a trajectory from that target:
+
+```bash
+rosrun franka_interface send_joint_step_trajectory.py \
+  _joint_index:=1 _step_deg:=5.0 _duration:=2.0 _source_rate:=40.0
+```
+
 Debug data is published at `publish_rate` on:
 
 ```text
@@ -225,52 +259,127 @@ rosrun franka_interface recover_franka_errors.sh
 - Keep the first controller version aligned with the official `PD + coriolis`
   torque command before adding experimental feedforward terms.
 
-## FCI lifecycle supervisor
+## Manual ROS startup
 
-The repository also contains a host-side supervisor for the existing
-`franka_fci_dev` Docker container:
-
-- `host/fci_ros_supervisor.py` manages the container and the full ROS launch
-  process group.
-- `scripts/fci_state_watch.py` reads the existing
-  `/franka_state_controller/franka_states` stream inside the container. It is
-  the FCI health signal; the supervisor does not open a second libfranka
-  connection.
-- `host/fci_supervisorctl.py` reads the machine-readable status file.
-- `systemd/fci-ros-supervisor.service` is an installation template for the
-  Ubuntu host.
-
-The supervisor uses the already-created container and never runs `docker run`
-or replaces it. Install it on the host after checking the paths in the example
-environment file:
+The ROS stack is started manually from the Ubuntu host. Install the command:
 
 ```bash
-sudo install -D -m 0644 systemd/fci-ros-supervisor.env.example \
-  /etc/default/fci-ros-supervisor
-sudo install -D -m 0644 systemd/fci-ros-supervisor.service \
-  /etc/systemd/system/fci-ros-supervisor.service
+sudo install -m 0755 host/start-franka /usr/local/bin/start-franka
+sudo install -m 0755 host/my_command /usr/local/bin/my_command
+```
+
+With FCI enabled and the robot stationary, run:
+
+```bash
+start-franka
+```
+
+Print the command guide at any time:
+
+```bash
+my_command
+```
+
+The command ensures that `franka_fci_dev` is running, sources ROS and the
+catkin workspace inside the container, and executes the existing
+`start_full_system.sh`. It attaches to the launch process in the terminal;
+press `Ctrl-C` to stop the complete ROS stack. After stopping, run
+`start-franka` again for a fresh launch.
+
+This is deliberately a foreground command. If the SSH session closes, the
+attached ROS stack may also terminate. Use `tmux` or `screen` only when the
+stack must survive an SSH disconnect.
+
+The old host-side FCI supervisor files are no longer part of the startup path.
+They are not required for the MCP service or the manual ROS workflow.
+
+## MCP service
+
+The repository contains a two-process MCP integration:
+
+- `host/franka_mcp_server.py` is a host-side, always-on MCP Streamable HTTP
+  server. It does not import ROS and remains available when FCI is disabled.
+- `scripts/franka_mcp_ros_gateway.py` is launched with the manually started ROS
+  stack and listens only on `127.0.0.1:8765`. It reads the Franka state and
+  submits complete trajectories to the local ROS nodes.
+
+The network-facing endpoint is intended to be served by the host at
+`https://172.16.0.1:8443/mcp`. The MCP service exposes:
+
+- `get_status`
+- `get_robot_state`
+- `get_full_robot_state`
+- `move_to_joint_target`
+- `track_joint_trajectory`
+- `open_gripper`
+- `close_gripper`
+- `move_gripper` (disabled by default)
+
+Motion commands are rejected while FCI or the robot is not ready. They are not
+queued for later execution. A waypoint request is sent as one complete list;
+the local waypoint player uses its timestamps to interpolate at the configured
+200 Hz output rate. The impedance controller remains the local 1 kHz torque
+loop. `open_gripper` and `move_gripper` call the existing configured gripper
+commands without changing their parameters. `close_gripper` uses the existing
+default close force when called without arguments; an explicit `force` uses the
+existing `/gripper_interface/close_force` command. `move_gripper` takes an
+absolute opening width in meters.
+The `move_gripper` implementation is retained for compatibility but is not
+registered by default. Set `FRANKA_MCP_ENABLE_MOVE_GRIPPER=true` in the MCP
+service environment and restart the service to expose it again.
+
+The official MCP Python SDK currently requires Python 3.10 or newer, so install
+it in a host-side virtual environment rather than in the ROS Noetic Python 3.8
+environment:
+
+```bash
+python3 --version
+sudo install -d -m 0755 /opt/franka-mcp
+sudo python3 -m venv /opt/franka-mcp/venv
+sudo /opt/franka-mcp/venv/bin/pip install --upgrade pip
+sudo /opt/franka-mcp/venv/bin/pip install -r /home/sqz/projects/franka_interface/host/mcp-requirements.txt
+```
+
+Create a local certificate containing the robot host IP, configure a random
+token in `/etc/default/franka-mcp`, then install and start the service:
+
+```bash
+sudo install -d -m 0750 -o root -g sqz /etc/franka-mcp
+sudo openssl req -x509 -newkey rsa:3072 -nodes -days 825 \
+  -keyout /etc/franka-mcp/server.key \
+  -out /etc/franka-mcp/server.crt \
+  -subj "/CN=172.16.0.1" \
+  -addext "subjectAltName=IP:172.16.0.1"
+sudo chown root:sqz /etc/franka-mcp/server.key /etc/franka-mcp/server.crt
+sudo chmod 0640 /etc/franka-mcp/server.key
+sudo chmod 0644 /etc/franka-mcp/server.crt
+
+sudo install -m 0644 systemd/franka-mcp.env.example /etc/default/franka-mcp
+# Edit FRANKA_MCP_TOKEN before starting the service.
+sudo install -m 0644 systemd/franka-mcp.service /etc/systemd/system/franka-mcp.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now fci-ros-supervisor.service
+sudo systemctl enable --now franka-mcp.service
 ```
 
-Inspect the local machine-readable status and service log with:
+The ROS workspace still needs to be rebuilt inside the container so the local
+gateway is installed:
 
 ```bash
-python3 host/fci_supervisorctl.py status
-sudo journalctl -u fci-ros-supervisor.service -f
+cd /root/catkin_ws
+source /opt/ros/noetic/setup.bash
+catkin_make
+source devel/setup.bash
 ```
 
-The supervisor uses only the state watcher heartbeat for lifecycle decisions:
+The MCP server and the ROS stack have independent lifecycles. When the manual
+ROS stack is stopped, `get_status` remains available and reports
+`fci_connected: false`; state and motion calls report that the robot is
+unavailable. MCP readiness is derived directly from the local ROS gateway, not
+from a supervisor status file.
 
-- `STARTING` / `RUNNING`: the managed stack is running and FCI state messages
-  are arriving. `RUNNING` means the heartbeat has been stable, regardless of
-  robot mode or error fields.
-- `FCI_LOST`: the state heartbeat or managed ROS stack disappeared. The
-  supervisor cleanly stops the managed process group and retries with
-  backoff. If FCI is disabled, it remains in this retry loop rather than
-  sending commands to the robot.
-
-`robot_mode`, `current_errors`, and `control_command_success_rate` remain in
-the status output for observation only. The supervisor does not issue error
-recovery and does not stop or restart the stack because of those fields. The
-robot's own libfranka and hardware safety behavior remains active.
+On Mix, Codex can connect directly over the wired `172.16.0.0/24` network. The
+current Codex configuration format for a Streamable HTTP server is shown in
+`host/mix_codex_config.toml.example`; merge that table into Mix's
+`~/.codex/config.toml`, export the same `FRANKA_MCP_TOKEN`, and restart Codex.
+Because the service uses a private certificate, install
+`/etc/franka-mcp/server.crt` into Mix's trusted CA store before connecting.

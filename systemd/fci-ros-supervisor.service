@@ -1,5 +1,5 @@
 [Unit]
-Description=FCI-aware lifecycle supervisor for the containerized Franka ROS stack
+Description=Manual FCI-aware lifecycle supervisor for the containerized Franka ROS stack
 After=docker.service network-online.target
 Wants=network-online.target
 

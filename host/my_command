@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DOC="${FRANKA_INTERFACE_ROOT:-/home/sqz/projects/franka_interface}/docs/my_command.md"
+
+if [ ! -r "${DOC}" ]; then
+  printf 'Franka command document not found: %s\n' "${DOC}" >&2
+  exit 1
+fi
+
+exec sed -n '1,320p' "${DOC}"

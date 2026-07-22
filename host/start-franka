@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CONTAINER="${FRANKA_CONTAINER:-franka_fci_dev}"
+ROBOT_IP="${FRANKA_ROBOT_IP:-172.16.0.2}"
+WORKSPACE="${FRANKA_ROS_WORKSPACE:-/root/catkin_ws}"
+START_SCRIPT="${FRANKA_START_SCRIPT:-/root/catkin_ws/src/franka_interface/scripts/start_full_system.sh}"
+
+container_running() {
+  [ "$(sudo docker inspect --format '{{.State.Running}}' "${CONTAINER}" 2>/dev/null || true)" = "true" ]
+}
+
+if ! container_running; then
+  printf 'Starting Docker container %s\n' "${CONTAINER}"
+  sudo docker start "${CONTAINER}" >/dev/null
+fi
+
+if ! container_running; then
+  printf 'Docker container is not running: %s\n' "${CONTAINER}" >&2
+  exit 1
+fi
+
+printf -v workspace_q '%q' "${WORKSPACE}"
+printf -v start_script_q '%q' "${START_SCRIPT}"
+printf -v robot_ip_q '%q' "${ROBOT_IP}"
+
+existing_nodes="$(sudo docker exec "${CONTAINER}" bash -lc \
+  "source /opt/ros/noetic/setup.bash && source ${workspace_q}/devel/setup.bash && rosnode list 2>/dev/null || true" \
+  2>/dev/null || true)"
+for node in \
+  /franka_control \
+  /franka_gripper \
+  /franka_mcp_ros_gateway \
+  /gripper_interface \
+  /joint_impedance_controller \
+  /joint_linear_interpolator \
+  /joint_waypoint_player; do
+  if grep -Fxq "${node}" <<<"${existing_nodes}"; then
+    printf 'ROS stack already appears to be running (%s).\n' "${node}" >&2
+    exit 2
+  fi
+done
+
+printf 'Starting Franka ROS stack. Press Ctrl+C to stop the complete stack.\n'
+inner_command="source /opt/ros/noetic/setup.bash && source ${workspace_q}/devel/setup.bash && exec ${start_script_q} ${robot_ip_q}"
+exec sudo docker exec -it "${CONTAINER}" bash -lc "${inner_command}"

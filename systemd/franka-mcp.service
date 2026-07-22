@@ -1,0 +1,21 @@
+[Unit]
+Description=Network MCP service for the containerized Franka ROS stack
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sqz
+Group=sqz
+WorkingDirectory=/home/sqz/projects/franka_interface
+EnvironmentFile=-/etc/default/franka-mcp
+ExecStart=/opt/franka-mcp/venv/bin/python /home/sqz/projects/franka_interface/host/franka_mcp_server.py
+Restart=always
+RestartSec=2
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

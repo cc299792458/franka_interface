@@ -1,0 +1,19 @@
+joint_waypoint_player:
+  arm_id: panda
+  joint_names:
+    - panda_joint1
+    - panda_joint2
+    - panda_joint3
+    - panda_joint4
+    - panda_joint5
+    - panda_joint6
+    - panda_joint7
+
+  trajectory_topic: /joint_waypoint_player/trajectory
+  command_topic: /joint_impedance_controller/command
+  franka_state_topic: /franka_state_controller/franka_states
+
+  source_rate: 40.0
+  rate: 200.0
+  state_timeout: 1.0
+  hold_on_non_move: true

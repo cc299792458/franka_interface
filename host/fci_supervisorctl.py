@@ -12,7 +12,9 @@ import sys
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "command", choices=("status", "clear-fault"), help="supervisor operation"
+        "command",
+        choices=("status", "start", "clear-fault"),
+        help="supervisor operation",
     )
     parser.add_argument(
         "--state-dir",
@@ -32,13 +34,16 @@ def main():
             return 1
 
     if os.geteuid() != 0:
-        print("clear-fault requires root; use sudo", file=sys.stderr)
+        print("{} requires root; use sudo".format(args.command), file=sys.stderr)
         return 2
+    command = "start" if args.command == "start" else "clear_fault"
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
             client.settimeout(5.0)
             client.connect(str(socket_path))
-            client.sendall(b'{"command":"clear_fault"}\n')
+            client.sendall(
+                (json.dumps({"command": command}) + "\n").encode("utf-8")
+            )
             response = b""
             while not response.endswith(b"\n"):
                 chunk = client.recv(4096)

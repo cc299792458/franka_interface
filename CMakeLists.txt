@@ -16,6 +16,7 @@ find_package(catkin REQUIRED COMPONENTS
   rospy
   sensor_msgs
   std_msgs
+  trajectory_msgs
 )
 
 catkin_package(
@@ -34,6 +35,7 @@ CATKIN_DEPENDS
     rospy
     sensor_msgs
     std_msgs
+    trajectory_msgs
 )
 
 include_directories(
@@ -66,11 +68,15 @@ install(FILES franka_interface_plugin.xml
 install(PROGRAMS
   scripts/follow_joint_target.py
   scripts/fci_state_watch.py
+  scripts/franka_mcp_ros_gateway.py
   scripts/gripper_interface.py
   scripts/joint_linear_interpolator.py
+  scripts/joint_waypoint_player.py
+  scripts/read_joint_target_once.py
   scripts/recover_franka_errors.sh
   scripts/start_full_system.sh
   scripts/send_joint_step.py
+  scripts/send_joint_step_trajectory.py
   scripts/start_franka_control.sh
   scripts/stop_joint_impedance_controller.sh
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}

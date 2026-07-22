@@ -8,6 +8,7 @@ from pathlib import Path
 import queue
 import signal
 import shlex
+import socket
 import socketserver
 import subprocess
 import sys
@@ -20,10 +21,12 @@ EVENT_PREFIX = "FCI_SUPERVISOR_EVENT "
 MANAGED_ROS_NODES = {
     "/franka_control",
     "/franka_gripper",
+    "/franka_mcp_ros_gateway",
     "/gripper_interface",
     "/joint_impedance_controller",
     "/joint_impedance_controller_spawner",
     "/joint_linear_interpolator",
+    "/joint_waypoint_player",
     "/joint_state_publisher",
     "/robot_state_publisher",
     "/state_controller_spawner",
@@ -34,6 +37,13 @@ class Config:
     def __init__(self):
         self.container = os.environ.get("FCI_CONTAINER", "franka_fci_dev")
         self.robot_ip = os.environ.get("FCI_ROBOT_IP", "172.16.0.2")
+        self.robot_port = int(os.environ.get("FCI_ROBOT_PORT", "1337"))
+        self.auto_start = os.environ.get("FCI_AUTO_START", "false").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
         self.workspace = os.environ.get("FCI_WORKSPACE", "/root/catkin_ws")
         self.source_script = os.environ.get(
             "FCI_SOURCE_SCRIPT", "/root/catkin_ws/src/franka_interface/scripts/start_full_system.sh"
@@ -50,6 +60,12 @@ class Config:
         self.startup_stable_time = float(os.environ.get("FCI_STARTUP_STABLE_TIME", "2.0"))
         self.retry_min = float(os.environ.get("FCI_RETRY_MIN", "2.0"))
         self.retry_max = float(os.environ.get("FCI_RETRY_MAX", "30.0"))
+        self.fci_probe_timeout = float(
+            os.environ.get("FCI_PROBE_TIMEOUT", "0.5")
+        )
+        self.fci_probe_period = float(
+            os.environ.get("FCI_PROBE_PERIOD", "1.0")
+        )
         self.poll_period = float(os.environ.get("FCI_POLL_PERIOD", "0.1"))
 
 
@@ -95,8 +111,11 @@ class Supervisor:
         self.stack_started_at = None
         self.last_container_check = 0.0
         self.cached_container_running = False
+        self.last_fci_probe = 0.0
+        self.cached_fci_reachable = False
+        self.start_requested = False
         self.status = {
-            "state": "WAITING_FOR_FCI",
+            "state": "WAITING_FOR_START",
             "fci_connected": False,
             "robot_mode": None,
             "robot_mode_name": None,
@@ -204,6 +223,32 @@ class Supervisor:
         self.status["container_running"] = False
         self._set_state("CONTAINER_DOWN", "container exited immediately after docker start")
         return False
+
+    def _fci_endpoint_reachable(self, force=False):
+        """Avoid launching ROS until the robot's FCI endpoint is reachable."""
+        now = time.monotonic()
+        if not force and now - self.last_fci_probe < self.config.fci_probe_period:
+            return self.cached_fci_reachable
+
+        self.last_fci_probe = now
+        try:
+            with socket.create_connection(
+                (self.config.robot_ip, self.config.robot_port),
+                timeout=self.config.fci_probe_timeout,
+            ):
+                reachable = True
+        except (OSError, ValueError):
+            reachable = False
+
+        if reachable != self.cached_fci_reachable:
+            LOG.info(
+                "FCI endpoint %s:%d is %s",
+                self.config.robot_ip,
+                self.config.robot_port,
+                "reachable" if reachable else "unreachable",
+            )
+        self.cached_fci_reachable = reachable
+        return reachable
 
     def _existing_ros_stack(self):
         nodes = self._ros_node_names()
@@ -408,8 +453,11 @@ class Supervisor:
                     self.status["ros_process_running"] = False
                     self.status["fci_connected"] = False
                     self._set_state("FCI_LOST", "full ROS stack exited")
-                    self.next_start = time.monotonic() + self.retry_delay
-                    self.retry_delay = min(self.retry_delay * 2.0, self.config.retry_max)
+                    if self.config.auto_start:
+                        self.next_start = time.monotonic() + self.retry_delay
+                        self.retry_delay = min(
+                            self.retry_delay * 2.0, self.config.retry_max
+                        )
             elif kind == "watch_exit":
                 if self.watch_process is not None and not self.stop_event.is_set():
                     LOG.warning("FCI state watcher exited with code %s", value)
@@ -428,16 +476,48 @@ class Supervisor:
 
     def _handle_connection_loss(self, reason):
         self.status["fci_connected"] = False
+        self.start_requested = False
         self.last_error = reason
         self._stop_stack()
         self._set_state("FCI_LOST", reason)
-        self.next_start = time.monotonic() + self.retry_delay
-        self.retry_delay = min(self.retry_delay * 2.0, self.config.retry_max)
+        if self.config.auto_start:
+            self.next_start = time.monotonic() + self.retry_delay
+            self.retry_delay = min(self.retry_delay * 2.0, self.config.retry_max)
 
     def handle_control(self, request):
         command = request.get("command") if isinstance(request, dict) else None
         if command == "status":
             return {"ok": True, "status": self.snapshot()}
+        if command == "start":
+            if self._launch_running():
+                return {
+                    "ok": False,
+                    "error_code": "ALREADY_RUNNING",
+                    "error": "the managed ROS stack is already running",
+                    "status": self.snapshot(),
+                }
+            if self._existing_ros_stack():
+                return {
+                    "ok": False,
+                    "error_code": "UNMANAGED_STACK",
+                    "error": "existing ROS nodes are already running",
+                    "status": self.snapshot(),
+                }
+            if not self._fci_endpoint_reachable(force=True):
+                self.status["fci_connected"] = False
+                self._set_state("FCI_LOST", "FCI endpoint unavailable")
+                return {
+                    "ok": False,
+                    "error_code": "FCI_UNAVAILABLE",
+                    "error": "FCI endpoint is unavailable",
+                    "status": self.snapshot(),
+                }
+            self.start_requested = True
+            self.next_start = 0.0
+            self.retry_delay = self.config.retry_min
+            self.last_error = ""
+            self._set_state("START_REQUESTED")
+            return {"ok": True, "accepted": True, "status": self.snapshot()}
         if command == "clear_fault":
             return {
                 "ok": False,
@@ -477,11 +557,32 @@ class Supervisor:
             self._drain_events()
 
             if self.launch_process is None:
-                if time.monotonic() >= self.next_start:
-                    self._start_stack()
-                    if self.launch_process is None:
-                        self.next_start = time.monotonic() + self.retry_delay
-                        self.retry_delay = min(self.retry_delay * 2.0, self.config.retry_max)
+                should_start = self.config.auto_start or self.start_requested
+                if should_start and time.monotonic() >= self.next_start:
+                    if self._fci_endpoint_reachable():
+                        self.start_requested = False
+                        self._start_stack()
+                        if self.launch_process is None and self.config.auto_start:
+                            self.next_start = time.monotonic() + self.retry_delay
+                            self.retry_delay = min(
+                                self.retry_delay * 2.0, self.config.retry_max
+                            )
+                    else:
+                        self.status["fci_connected"] = False
+                        self.start_requested = False
+                        self._set_state("FCI_LOST", "FCI endpoint unavailable")
+                        if self.config.auto_start:
+                            self.retry_delay = self.config.retry_min
+                            self.next_start = (
+                                time.monotonic() + self.config.fci_probe_period
+                            )
+                elif not should_start and self.status["state"] in {
+                    "WAITING_FOR_START",
+                    "START_REQUESTED",
+                }:
+                    self.status["fci_connected"] = False
+                    self.last_error = ""
+                    self._set_state("WAITING_FOR_START")
             else:
                 self._evaluate_health()
 
